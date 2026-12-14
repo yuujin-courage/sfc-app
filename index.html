@@ -18,6 +18,11 @@ header{display:flex;gap:6px;align-items:center;padding:6px 8px;background:var(--
 button,label.btn{font:inherit;font-size:15px;min-height:42px;min-width:42px;padding:0 12px;border-radius:10px;border:1px solid var(--bd);background:var(--bar);color:var(--fg);display:inline-flex;align-items:center;justify-content:center;cursor:pointer}
 .on,.pri{background:var(--ac);color:#fff;border-color:var(--ac)}
 input[type=file]{display:none}
+#tabs{display:none;gap:6px;padding:6px 8px;overflow-x:auto;background:var(--bar);border-bottom:1px solid var(--bd);-webkit-overflow-scrolling:touch}
+.tab{display:inline-flex;align-items:center;flex:none;max-width:260px;min-height:38px;border:1px solid var(--bd);border-radius:10px;font-size:14px;background:var(--bar);color:var(--fg)}
+.tab.on{background:var(--ac);border-color:var(--ac);color:#fff}
+.tab span:first-child{padding:0 8px 0 12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:38px}
+.tab .x{padding:0 12px 0 6px;line-height:38px;opacity:.7}
 #wrap{flex:1;position:relative;touch-action:none;overflow:hidden}
 canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none}
 #empty{position:absolute;inset:0;display:flex;flex-direction:column;gap:10px;align-items:center;justify-content:center;text-align:center;padding:24px;color:#555;font-size:14px;line-height:1.7;pointer-events:none}
@@ -33,12 +38,13 @@ canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none}
 <body>
 <div id="app">
  <header>
-  <label class="btn pri" for="f">📂 開く</label><input id="f" type="file">
+  <label class="btn pri" for="f">📂 開く</label><input id="f" type="file" multiple>
   <div class="t" id="name">未選択</div>
   <button id="mPan" class="on">✋移動</button><button id="mMeas">📏計測</button><button id="mMemo">📝メモ</button>
   <button id="fit">全体</button><button id="rl">⟲90</button><button id="rr">⟳90</button><button id="lock" title="回転ロック">🔓</button>
   <button id="bgb">背景</button><button id="lay">レイヤー</button>
  </header>
+ <div id="tabs"></div>
  <div id="wrap">
   <canvas id="cv"></canvas>
   <div id="empty"><div style="font-size:42px">📐</div><div>「開く」→ ファイルApp →「Box」から SFC を選択<br><span style="font-size:12px">ピンチで拡大・回転／ドラッグで移動</span></div></div>
@@ -179,17 +185,38 @@ function bar(){var b=$('bar');b.innerHTML='';b.style.display='none';
 function saveM(){try{localStorage.setItem('sfcmemo:'+fileKey,JSON.stringify(memos))}catch(e){}}
 function loadM(){memos=[];try{var s=localStorage.getItem('sfcmemo:'+fileKey);if(s)memos=JSON.parse(s)||[]}catch(e){}}
 
-function load(buf,name,size){
- var r=parse(dec(buf));prims=r.prims;lname=r.lay;hid={};lname.forEach(function(l,i){if(!l.v)hid[String(i+1)]=true});
- bb=calcBB();meas=[];fileKey=name+':'+size;loadM();
- $('name').textContent=name+(prims.length?'':'（図形を読み取れませんでした）');$('empty').style.display=prims.length?'none':'flex';
- var L=$('layers');L.innerHTML='';lname.forEach(function(l,i){var id=String(i+1),lb=document.createElement('label'),cb=document.createElement('input');cb.type='checkbox';cb.checked=!hid[id];
-  cb.onchange=function(){hid[id]=!cb.checked;draw()};lb.appendChild(cb);lb.appendChild(document.createTextNode(l.n));L.appendChild(lb)});
- setMode('pan');fit();
+var docs=[],cur=-1;
+function saveDoc(){if(cur<0||!docs[cur])return;var d=docs[cur];d.V=Object.assign({},V);d.hid=hid;d.meas=meas;d.memos=memos}
+function buildLayers(){var L=$('layers');L.innerHTML='';lname.forEach(function(l,i){var id=String(i+1),lb=document.createElement('label'),cb=document.createElement('input');cb.type='checkbox';cb.checked=!hid[id];
+  cb.onchange=function(){hid[id]=!cb.checked;draw()};lb.appendChild(cb);lb.appendChild(document.createTextNode(l.n));L.appendChild(lb)})}
+function renderTabs(){var t=$('tabs'),was=t.style.display;t.innerHTML='';t.style.display=docs.length?'flex':'none';
+ docs.forEach(function(d,i){var b=document.createElement('div');b.className='tab'+(i===cur?' on':'');var n=document.createElement('span');n.textContent=d.name.replace(/\.sfc$/i,'');n.onclick=function(){activate(i)};
+  var x=document.createElement('span');x.className='x';x.textContent='✕';x.onclick=function(e){e.stopPropagation();closeDoc(i)};b.appendChild(n);b.appendChild(x);t.appendChild(b)});
+ if(was!==t.style.display)resize();var on=t.querySelector('.on');if(on&&on.scrollIntoView)on.scrollIntoView({inline:'nearest',block:'nearest'})}
+function activate(i,noSave){
+ if(!noSave)saveDoc();cur=i;var d=docs[i];
+ prims=d.prims;lname=d.lname;hid=d.hid;bb=d.bb;mainM=d.mainM;meas=d.meas;memos=d.memos;fileKey=d.key;pend=null;selMemo=-1;snapPt=null;
+ $('name').textContent=d.name+(prims.length?'':'（図形を読み取れませんでした）');$('empty').style.display='none';
+ buildLayers();renderTabs();bar();
+ if(d.V){V=Object.assign({},d.V);draw()}else fit();
+}
+function closeDoc(i){
+ var wasCur=i===cur;if(!wasCur)saveDoc();docs.splice(i,1);
+ if(!docs.length){cur=-1;prims=[];bb=null;hid={};meas=[];memos=[];lname=[];$('name').textContent='未選択';$('empty').style.display='flex';$('layers').innerHTML='';renderTabs();bar();draw();return}
+ if(wasCur){activate(Math.min(i,docs.length-1),true)}else{cur=docs.indexOf(docs.find(function(d){return d.key===fileKey}));renderTabs()}
+}
+function addDoc(buf,name,size){
+ var key=name+':'+size;for(var i=0;i<docs.length;i++)if(docs[i].key===key){activate(i);return}
+ saveDoc();var r=parse(dec(buf)),h={};r.lay.forEach(function(l,k){if(!l.v)h[String(k+1)]=true});
+ prims=r.prims;bb=calcBB();fileKey=key;loadM();
+ docs.push({name:name,key:key,prims:prims,lname:r.lay,hid:h,bb:bb,mainM:mainM,V:null,meas:[],memos:memos});
+ activate(docs.length-1,true);
 }
 function resize(){var r=wrap.getBoundingClientRect();cv.width=r.width*dpr;cv.height=r.height*dpr;draw()}
 window.addEventListener('resize',resize);
-$('f').addEventListener('change',function(e){var f=e.target.files[0];if(!f)return;var fr=new FileReader();fr.onload=function(){load(fr.result,f.name,f.size)};fr.readAsArrayBuffer(f);e.target.value=''});
+$('f').addEventListener('change',function(e){var fl=Array.prototype.slice.call(e.target.files||[]);e.target.value='';
+ fl.reduce(function(pr,f){return pr.then(function(){return f.arrayBuffer().then(function(buf){try{addDoc(buf,f.name,f.size)}catch(err){}})})},Promise.resolve());
+});
 $('fit').onclick=fit;
 $('lay').onclick=function(){var L=$('layers');L.style.display=L.style.display==='block'?'none':'block'};
 $('bgb').onclick=function(){dark=!dark;draw()};
